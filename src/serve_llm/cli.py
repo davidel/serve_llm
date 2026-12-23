@@ -238,6 +238,7 @@ def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], Servi
   )
 
   args, unknown_args = parser.parse_known_args()
+  setup_logging(level=args.log_level, destinations=args.log_targets)
 
   args.explicit_model = args.model
   if args.model is None:
@@ -255,7 +256,9 @@ def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], Servi
     args.n_gpu_layers = default_ngl
 
   agent = get_agent(args.backend)
-  args.ignored_flags = agent.ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
+  ignored = agent.ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
+  if ignored:
+    logging.warning("%s ignored for backend=%s.", ", ".join(ignored), args.backend)
 
   extra = shlex.split(args.extra_args) + unknown_args
   return args, extra, agent
@@ -386,9 +389,6 @@ def main() -> None:
   gpu_vram = get_gpu_vram_bytes()
   detected_gpus = get_gpu_count(gpu_vram)
   args, extra_args, agent = parse_args(detected_gpus)
-  setup_logging(level=args.log_level, destinations=args.log_targets)
-  if args.ignored_flags:
-    logging.warning("%s ignored for backend=%s.", ", ".join(args.ignored_flags), args.backend)
 
   if args.list_models:
     print_models(agent, agent.list_models(model=args.explicit_model))
