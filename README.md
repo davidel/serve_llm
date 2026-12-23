@@ -1,11 +1,11 @@
 # serve-llm
 
 [![CI](https://github.com/davidel/serve_llm/actions/workflows/ci.yml/badge.svg)](https://github.com/davidel/serve_llm/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/badge/pypi-v0.1.0-blue.svg)](https://pypi.org/project/py_serve_llm/)
+[![PyPI version](https://img.shields.io/badge/pypi-v0.1.1-blue.svg)](https://pypi.org/project/py_serve_llm/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
-A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers across **vLLM**, **SGLang**, and **llama.cpp** (`llama-server`), designed to pair with [`xpu_shell`](https://github.com/davidel/xpu_shell) (`xpush`).
+A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers across **vLLM**, **SGLang**, and **llama.cpp** (`llama-server`). Works standalone on any Linux GPU host, and pairs seamlessly with [`xpu_shell`](https://github.com/davidel/xpu_shell) (`xpush`).
 
 ## Features
 
@@ -14,8 +14,8 @@ A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers
 - **Model Discovery (`--list-models`)**: Lists locally cached HF models (`vllm`/`sglang`) or available GGUF quantizations and local `.gguf` files (`llamacpp`).
 - **GPU Auto-Detection**: Detects available NVIDIA GPUs via `CUDA_VISIBLE_DEVICES` and `nvidia-smi` to set tensor parallelism automatically.
 - **Pass-Through Arguments**: Any unrecognized flags (or `--extra-args`) are forwarded verbatim to the underlying backend server.
-- **Signal-Clean Execution**: Replaces the launcher process via `os.execvp` so `SIGTERM` / `xpush kill` reaches the server directly.
-- **`xpush` Friendly**: Automatically defaults `HF_HOME` to `/workspace/.cache/huggingface` when `/workspace` is writable, and works seamlessly with `xpush proxy` (`HF_ENDPOINT`).
+- **Signal-Clean Execution**: Replaces the launcher process via `os.execvp` so `SIGTERM` (e.g., from `systemd`, `docker stop`, or [`xpu_shell`](https://github.com/davidel/xpu_shell)'s `xpush kill`) reaches the server directly.
+- **Cloud-Pod & [`xpu_shell`](https://github.com/davidel/xpu_shell) Friendly**: Automatically defaults `HF_HOME` to `/workspace/.cache/huggingface` when `/workspace` is writable, and honors `HF_ENDPOINT` (e.g., for `xpush proxy`).
 
 ## Installation
 
@@ -53,7 +53,7 @@ serve-llm --list-models -b vllm
 serve-llm --list-models -b llamacpp -m Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
 ```
 
-### Using with `xpu_shell` (`xpush`)
+### Using with [`xpu_shell`](https://github.com/davidel/xpu_shell) (`xpush`)
 
 ```bash
 # Create an instance exposing port 8000 (RunPod) and install py_serve_llm

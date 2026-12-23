@@ -1,7 +1,6 @@
 """Unit tests for serve_llm.agents."""
 
 import argparse
-import io
 import json
 import os
 import tempfile
@@ -197,10 +196,12 @@ class TestServingAgents(unittest.TestCase):
         },
       ]
     }
-    with tempfile.TemporaryDirectory() as tmpdir:
-      with mock.patch.dict(os.environ, {"LLAMA_CACHE": tmpdir, "HF_HUB_CACHE": tmpdir}):
-        with mock.patch("urllib.request.urlopen", return_value=_fake_urlopen(payload)):
-          models = agent.list_models(model="org/repo-GGUF")
+    with (
+      tempfile.TemporaryDirectory() as tmpdir,
+      mock.patch.dict(os.environ, {"LLAMA_CACHE": tmpdir, "HF_HUB_CACHE": tmpdir}),
+      mock.patch("urllib.request.urlopen", return_value=_fake_urlopen(payload)),
+    ):
+      models = agent.list_models(model="org/repo-GGUF")
     self.assertEqual(len(models), 1)
     self.assertEqual(models[0].name, "org/repo-GGUF:model-q4_k_m.gguf")
     self.assertEqual(models[0].size_bytes, 4000)

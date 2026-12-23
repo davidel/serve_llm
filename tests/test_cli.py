@@ -43,9 +43,8 @@ class TestCLI(unittest.TestCase):
       "LLM_BACKEND": "",
     }
     argv = ["serve-llm", "--list-models", "--max", "123"]
-    with mock.patch.dict(os.environ, env, clear=False):
-      with mock.patch.object(sys, "argv", argv):
-        args, extra, agent = parse_args(detected_gpus=1)
+    with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(sys, "argv", argv):
+      args, extra, agent = parse_args(detected_gpus=1)
     self.assertEqual(args.port, 8000)
     self.assertEqual(args.backend, "vllm")
     self.assertIsNone(args.explicit_model)
@@ -57,11 +56,13 @@ class TestCLI(unittest.TestCase):
     self.assertIsInstance(agent, VLLMAgent)
 
   def test_parse_args_invalid_env_errors(self) -> None:
-    with mock.patch.dict(os.environ, {"LLM_PORT": "not-an-int"}, clear=False):
-      with mock.patch.object(sys, "argv", ["serve-llm"]):
-        with mock.patch("sys.stderr"):
-          with self.assertRaises(SystemExit):
-            parse_args(detected_gpus=1)
+    with (
+      mock.patch.dict(os.environ, {"LLM_PORT": "not-an-int"}, clear=False),
+      mock.patch.object(sys, "argv", ["serve-llm"]),
+      mock.patch("sys.stderr"),
+      self.assertRaises(SystemExit),
+    ):
+      parse_args(detected_gpus=1)
 
   def test_mask_cmd(self) -> None:
     cmd = ["vllm", "serve", "m", "--api-key", "secret1", "--api-key=secret2"]
@@ -114,9 +115,8 @@ class TestCLI(unittest.TestCase):
         "RUNPOD_TCP_PORT_8000": "12345"
       },
         clear=False,
-    ):
-      with self.assertLogs(level="INFO") as cm:
-        print_endpoint_info(args)
+    ), self.assertLogs(level="INFO") as cm:
+      print_endpoint_info(args)
     output = "\n".join(cm.output)
     self.assertIn("http://127.0.0.1:8000/v1", output)
     self.assertIn("model: alias", output)

@@ -56,9 +56,8 @@ class TestLogging(unittest.TestCase):
 
   def test_fatal_logs_and_raises(self) -> None:
     setup_logging(level="INFO", destinations="STDERR")
-    with self.assertLogs(level="CRITICAL") as cm:
-      with self.assertRaises(RuntimeError):
-        fatal("boom")
+    with self.assertLogs(level="CRITICAL") as cm, self.assertRaises(RuntimeError):
+      fatal("boom")
     self.assertTrue(any("boom" in line for line in cm.output))
 
 

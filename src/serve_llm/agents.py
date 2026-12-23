@@ -1,8 +1,7 @@
 """Serving agent abstraction and model size estimation for LLM backends."""
 
-from abc import ABC, abstractmethod
 import argparse
-from dataclasses import dataclass
+import contextlib
 import importlib.util
 import json
 import logging
@@ -13,6 +12,8 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -211,10 +212,8 @@ def _dir_size_bytes(directory: str) -> int:
     for fname in filenames:
       fpath = os.path.join(root, fname)
       if not os.path.islink(fpath):
-        try:
+        with contextlib.suppress(OSError):
           total += os.path.getsize(fpath)
-        except OSError:
-          pass
   return total
 
 
