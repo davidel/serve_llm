@@ -1,0 +1,100 @@
+"""Unit tests for serve_llm.cli."""
+
+import argparse
+import os
+import sys
+import unittest
+from unittest import mock
+
+from serve_llm.agents import ModelSizeEstimate, VLLMAgent
+from serve_llm.cli import (
+  _GIB,
+  check_vram_fit,
+  get_gpu_count,
+  get_gpu_vram_bytes,
+  mask_cmd,
+  parse_args,
+)
+
+
+class TestCLI(unittest.TestCase):
+  """Tests for CLI parsing, GPU detection, masking, and VRAM checks."""
+
+  def test_get_gpu_vram_and_count_respects_cuda_visible_devices(self) -> None:
+    smi_out = "24576\n24576\n49152\n"
+    with mock.patch("subprocess.check_output", return_value=smi_out):
+      with mock.patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "0,2"}):
+        vram = get_gpu_vram_bytes()
+        self.assertEqual(len(vram), 2)
+        self.assertEqual(vram[0], 24576 * 1024 * 1024)
+        self.assertEqual(vram[1], 49152 * 1024 * 1024)
+        self.assertEqual(get_gpu_count(vram), 2)
+
+      with mock.patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "-1"}):
+        self.assertEqual(get_gpu_vram_bytes(), [])
+
+  def test_parse_args_empty_env_and_no_abbrev(self) -> None:
+    env = {
+      "LLM_PORT": "",
+      "LLM_GPU_UTIL": "",
+      "LLM_GPU_LAYERS": "",
+      "LLM_MAX_LEN": "",
+      "LLM_BACKEND": "",
+    }
+    argv = ["serve-llm", "--list-models", "--max", "123"]
+    with mock.patch.dict(os.environ, env, clear=False):
+      with mock.patch.object(sys, "argv", argv):
+        args, extra, agent = parse_args(detected_gpus=1)
+    self.assertEqual(args.port, 8000)
+    self.assertEqual(args.backend, "vllm")
+    self.assertIsNone(args.explicit_model)
+    self.assertTrue(args.list_models)
+    self.assertEqual(extra, ["--max", "123"])
+    self.assertIsInstance(agent, VLLMAgent)
+
+  def test_parse_args_invalid_env_errors(self) -> None:
+    with mock.patch.dict(os.environ, {"LLM_PORT": "not-an-int"}, clear=False):
+      with mock.patch.object(sys, "argv", ["serve-llm"]):
+        with mock.patch("sys.stderr"):
+          with self.assertRaises(SystemExit):
+            parse_args(detected_gpus=1)
+
+  def test_mask_cmd(self) -> None:
+    cmd = ["vllm", "serve", "m", "--api-key", "secret1", "--api-key=secret2"]
+    self.assertEqual(
+      mask_cmd(cmd),
+      ["vllm", "serve", "m", "--api-key", "***", "--api-key=***"],
+    )
+
+  def test_check_vram_fit_rejects_oversized_unless_skipped(self) -> None:
+    agent = mock.MagicMock(spec=VLLMAgent)
+    agent.name = "vllm"
+    agent.estimate_model_size.return_value = ModelSizeEstimate(
+      weight_bytes=32 * _GIB,
+      source="hf-api",
+      details="test",
+    )
+    args = argparse.Namespace(
+      model="org/big-model",
+      tensor_parallel_size=1,
+      skip_vram_check=False,
+    )
+    with self.assertRaises(RuntimeError):
+      check_vram_fit(agent, args, [24 * _GIB])
+
+    args.skip_vram_check = True
+    est = check_vram_fit(agent, args, [24 * _GIB])
+    self.assertIsNotNone(est)
+
+    args.skip_vram_check = False
+    agent.estimate_model_size.return_value = ModelSizeEstimate(
+      weight_bytes=14 * _GIB,
+      source="hf-api",
+      details="test",
+    )
+    est_ok = check_vram_fit(agent, args, [24 * _GIB])
+    self.assertIsNotNone(est_ok)
+
+
+if __name__ == "__main__":
+  unittest.main()
