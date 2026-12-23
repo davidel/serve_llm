@@ -19,6 +19,11 @@ classifiers = [
 ]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/davidel/serve_llm"
+Repository = "https://github.com/davidel/serve_llm"
+Issues = "https://github.com/davidel/serve_llm/issues"
+
 [project.scripts]
 serve-llm = "serve_llm.cli:main"
 
