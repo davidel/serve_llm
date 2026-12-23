@@ -17,7 +17,7 @@ A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers
 From PyPI:
 
 ```bash
-pip install serve-llm
+pip install py_serve_llm
 ```
 
 From source:
@@ -51,8 +51,8 @@ serve-llm --list-models -b llamacpp -m Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
 ### Using with `xpu_shell` (`xpush`)
 
 ```bash
-# Create an instance exposing port 8000 (RunPod) and install serve-llm
-xpush create --ports 22/tcp,8000/http --pip-packages serve-llm
+# Create an instance exposing port 8000 (RunPod) and install py_serve_llm
+xpush create --ports 22/tcp,8000/http --pip-packages py_serve_llm
 
 # Optional: keep HF tokens local via xpush auth-injecting proxy
 xpush proxy start
