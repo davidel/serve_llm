@@ -12,6 +12,7 @@ import argparse
 import logging
 import os
 import shlex
+import socket
 import subprocess
 import sys
 
@@ -348,12 +349,31 @@ def print_models(agent: ServingAgent, models: list[ModelInfo]) -> None:
     print(f"  {size_str}  {info.name}  ({info.location})")
 
 
+def get_host_ip() -> str:
+  """Return the host VM's primary non-loopback IPv4 address, or 127.0.0.1."""
+  try:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+      sock.connect(("8.8.8.8", 80))
+      ip = sock.getsockname()[0]
+      if ip and not ip.startswith("127."):
+        return ip
+  except OSError:
+    pass
+  try:
+    ip = socket.gethostbyname(socket.gethostname())
+    if ip and not ip.startswith("127."):
+      return ip
+  except OSError:
+    pass
+  return "127.0.0.1"
+
+
 def print_endpoint_info(args: argparse.Namespace) -> None:
   """Log OpenAI-compatible endpoint connection details for the server."""
   model_id = args.served_model_name or args.model
   auth_mode = "bearer token (--api-key)" if args.api_key else "none"
   is_wildcard = args.host in ("0.0.0.0", "::", "")
-  connect_host = "127.0.0.1" if is_wildcard else args.host
+  connect_host = get_host_ip() if is_wildcard else args.host
   base_url = f"http://{connect_host}:{args.port}/v1"
 
   logging.info(

@@ -12,6 +12,7 @@ from serve_llm.cli import (
   check_vram_fit,
   get_gpu_count,
   get_gpu_vram_bytes,
+  get_host_ip,
   mask_cmd,
   parse_args,
   print_endpoint_info,
@@ -57,10 +58,10 @@ class TestCLI(unittest.TestCase):
 
   def test_parse_args_invalid_env_errors(self) -> None:
     with (
-      mock.patch.dict(os.environ, {"LLM_PORT": "not-an-int"}, clear=False),
-      mock.patch.object(sys, "argv", ["serve-llm"]),
-      mock.patch("sys.stderr"),
-      self.assertRaises(SystemExit),
+        mock.patch.dict(os.environ, {"LLM_PORT": "not-an-int"}, clear=False),
+        mock.patch.object(sys, "argv", ["serve-llm"]),
+        mock.patch("sys.stderr"),
+        self.assertRaises(SystemExit),
     ):
       parse_args(detected_gpus=1)
 
@@ -100,6 +101,19 @@ class TestCLI(unittest.TestCase):
     est_ok = check_vram_fit(agent, args, [24 * _GIB])
     self.assertIsNotNone(est_ok)
 
+  def test_get_host_ip(self) -> None:
+    fake_sock = mock.MagicMock()
+    fake_sock.__enter__.return_value = fake_sock
+    fake_sock.getsockname.return_value = ("10.20.30.40", 12345)
+    with mock.patch("socket.socket", return_value=fake_sock):
+      self.assertEqual(get_host_ip(), "10.20.30.40")
+
+    with (
+        mock.patch("socket.socket", side_effect=OSError("no net")),
+        mock.patch("socket.gethostbyname", return_value="127.0.1.1"),
+    ):
+      self.assertEqual(get_host_ip(), "127.0.0.1")
+
   def test_print_endpoint_info(self) -> None:
     args = argparse.Namespace(
       host="0.0.0.0",
@@ -108,17 +122,21 @@ class TestCLI(unittest.TestCase):
       served_model_name="alias",
       api_key="tok",
     )
-    with mock.patch.dict(
-        os.environ,
-      {
-        "RUNPOD_PUBLIC_IP": "1.2.3.4",
-        "RUNPOD_TCP_PORT_8000": "12345"
-      },
-        clear=False,
-    ), self.assertLogs(level="INFO") as cm:
+    with (
+        mock.patch("serve_llm.cli.get_host_ip", return_value="10.20.30.40"),
+        mock.patch.dict(
+          os.environ,
+          {
+            "RUNPOD_PUBLIC_IP": "1.2.3.4",
+            "RUNPOD_TCP_PORT_8000": "12345"
+          },
+          clear=False,
+        ),
+        self.assertLogs(level="INFO") as cm,
+    ):
       print_endpoint_info(args)
     output = "\n".join(cm.output)
-    self.assertIn("http://127.0.0.1:8000/v1", output)
+    self.assertIn("http://10.20.30.40:8000/v1", output)
     self.assertIn("model: alias", output)
     self.assertIn("auth: bearer token (--api-key)", output)
     self.assertIn("http://1.2.3.4:12345/v1", output)
