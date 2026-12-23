@@ -5,6 +5,7 @@ import argparse
 from dataclasses import dataclass
 import importlib.util
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -347,7 +348,7 @@ class PyEngineAgent(ServingAgent):
     if upgrade:
       cmd.append("--upgrade")
     cmd.append(self.pip_package)
-    print(f"[xpush-serve] Installing/upgrading {self.name}...", flush=True)
+    logging.info("Installing/upgrading %s...", self.name)
     subprocess.check_call(cmd)
 
   def build_command(self, args: argparse.Namespace, extra: list[str]) -> list[str]:
@@ -434,11 +435,7 @@ class LlamaCppAgent(ServingAgent):
 
   def ensure(self, upgrade: bool = False) -> None:
     if upgrade:
-      print(
-        "[xpush-serve] Warning: --upgrade-backend is not supported for llamacpp.",
-        file=sys.stderr,
-        flush=True,
-      )
+      logging.warning("--upgrade-backend is not supported for llamacpp.")
     if shutil.which("llama-server") is None:
       raise RuntimeError("llama-server binary not found in PATH. Use a container image with "
                          "llama.cpp pre-installed (e.g. ghcr.io/ggml-org/llama.cpp:server-cuda) "

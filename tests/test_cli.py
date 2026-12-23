@@ -104,9 +104,6 @@ class TestCLI(unittest.TestCase):
       served_model_name="alias",
       api_key="tok",
     )
-    buf = mock.MagicMock()
-    lines: list[str] = []
-    buf.write.side_effect = lambda s: lines.append(s)
     with mock.patch.dict(
         os.environ,
       {
@@ -115,9 +112,9 @@ class TestCLI(unittest.TestCase):
       },
         clear=False,
     ):
-      with mock.patch("sys.stdout", buf):
+      with self.assertLogs(level="INFO") as cm:
         print_endpoint_info(args)
-    output = "".join(lines)
+    output = "\n".join(cm.output)
     self.assertIn("http://127.0.0.1:8000/v1", output)
     self.assertIn("model: alias", output)
     self.assertIn("auth: bearer token (--api-key)", output)

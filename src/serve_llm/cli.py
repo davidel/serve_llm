@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Multi-Backend OpenAI-Compatible LLM Server Launcher for xpu_shell (xpush).
+Multi-Backend OpenAI-Compatible LLM Server Launcher.
 
 Supports vLLM, SGLang, and llama.cpp (llama-server). Auto-detects available
 NVIDIA GPUs, checks model weight size against GPU VRAM before downloading,
@@ -9,12 +9,14 @@ arguments directly to the underlying server process.
 """
 
 import argparse
+import logging
 import os
 import shlex
 import subprocess
 import sys
 
 from serve_llm.agents import AGENTS, ModelInfo, ModelSizeEstimate, ServingAgent, get_agent
+from serve_llm.logging import setup_logging
 
 _MIB = 1024 * 1024
 _GIB = 1024 * 1024 * 1024
@@ -241,11 +243,7 @@ def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], Servi
   agent = get_agent(args.backend)
   ignored = agent.ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
   if ignored:
-    print(
-      f"[xpush-serve] Warning: {', '.join(ignored)} ignored for backend={args.backend}.",
-      file=sys.stderr,
-      flush=True,
-    )
+    logging.warning("%s ignored for backend=%s.", ", ".join(ignored), args.backend)
 
   extra = shlex.split(args.extra_args) + unknown_args
   return args, extra, agent
@@ -292,10 +290,11 @@ def check_vram_fit(
 
   weight_gib = estimate.weight_bytes / _GIB
   if not gpu_vram:
-    print(
-      f"[xpush-serve] Estimated weights: {weight_gib:.2f} GiB "
-      f"({estimate.source}: {estimate.details})",
-      flush=True,
+    logging.info(
+      "Estimated weights: %.2f GiB (%s: %s)",
+      weight_gib,
+      estimate.source,
+      estimate.details,
     )
     return estimate
 
@@ -306,10 +305,12 @@ def check_vram_fit(
     available_bytes = sum(gpu_vram[:tp])
 
   available_gib = available_bytes / _GIB
-  print(
-    f"[xpush-serve] Estimated weights: {weight_gib:.2f} GiB ({estimate.source}: {estimate.details}) "
-    f"| Available GPU VRAM: {available_gib:.2f} GiB",
-    flush=True,
+  logging.info(
+    "Estimated weights: %.2f GiB (%s: %s) | Available GPU VRAM: %.2f GiB",
+    weight_gib,
+    estimate.source,
+    estimate.details,
+    available_gib,
   )
 
   # Weights alone must leave headroom for CUDA context and minimal KV cache.
@@ -323,27 +324,30 @@ def check_vram_fit(
 def print_models(agent: ServingAgent, models: list[ModelInfo]) -> None:
   """Print available models in a readable table."""
   if not models:
-    print(f"[xpush-serve] No models found for backend={agent.name}.")
+    print(f"No models found for backend={agent.name}.")
     return
 
-  print(f"[xpush-serve] Available models for backend={agent.name}:")
+  print(f"Available models for backend={agent.name}:")
   for info in models:
     size_str = f"{info.size_bytes / _GIB:6.2f} GiB" if info.size_bytes is not None else "    ? GiB"
     print(f"  {size_str}  {info.name}  ({info.location})")
 
 
 def print_endpoint_info(args: argparse.Namespace) -> None:
-  """Print OpenAI-compatible endpoint connection details for the server."""
+  """Log OpenAI-compatible endpoint connection details for the server."""
   model_id = args.served_model_name or args.model
   auth_mode = "bearer token (--api-key)" if args.api_key else "none"
   is_wildcard = args.host in ("0.0.0.0", "::", "")
   connect_host = "127.0.0.1" if is_wildcard else args.host
   base_url = f"http://{connect_host}:{args.port}/v1"
 
-  print(
-    f"[xpush-serve] OpenAI API: {base_url} (bind: {args.host}:{args.port}) "
-    f"| model: {model_id} | auth: {auth_mode}",
-    flush=True,
+  logging.info(
+    "OpenAI API: %s (bind: %s:%s) | model: %s | auth: %s",
+    base_url,
+    args.host,
+    args.port,
+    model_id,
+    auth_mode,
   )
 
   if is_wildcard:
@@ -351,21 +355,23 @@ def print_endpoint_info(args: argparse.Namespace) -> None:
     mapped_port = os.environ.get(f"RUNPOD_TCP_PORT_{args.port}")
     pod_id = os.environ.get("RUNPOD_POD_ID")
     if public_ip and mapped_port:
-      print(f"[xpush-serve] Public URL: http://{public_ip}:{mapped_port}/v1", flush=True)
+      logging.info("Public URL: http://%s:%s/v1", public_ip, mapped_port)
     elif pod_id:
-      print(
-        f"[xpush-serve] RunPod HTTP proxy (if --ports {args.port}/http): "
-        f"https://{pod_id}-{args.port}.proxy.runpod.net/v1",
-        flush=True,
+      logging.info(
+        "RunPod HTTP proxy (if --ports %s/http): https://%s-%s.proxy.runpod.net/v1",
+        args.port,
+        pod_id,
+        args.port,
       )
-    print(
-      f"[xpush-serve] SSH tunnel: ssh -L {args.port}:127.0.0.1:{args.port} "
-      "<user>@<vm-host> -p <ssh-port>",
-      flush=True,
+    logging.info(
+      "SSH tunnel: ssh -L %s:127.0.0.1:%s <user>@<vm-host> -p <ssh-port>",
+      args.port,
+      args.port,
     )
 
 
 def main() -> None:
+  setup_logging()
   gpu_vram = get_gpu_vram_bytes()
   detected_gpus = get_gpu_count(gpu_vram)
   args, extra_args, agent = parse_args(detected_gpus)
@@ -379,17 +385,18 @@ def main() -> None:
   try:
     check_vram_fit(agent, args, gpu_vram)
   except RuntimeError as exc:
-    print(f"[xpush-serve] Error: {exc}", file=sys.stderr, flush=True)
+    logging.error("Error: %s", exc)
     sys.exit(1)
 
   resolved_hf_home = configure_cache_dir(args.cache_dir)
   safe_cmd = mask_cmd(cmd)
   if resolved_hf_home:
-    print(f"[xpush-serve] HF_HOME={resolved_hf_home}", flush=True)
+    logging.info("HF_HOME=%s", resolved_hf_home)
   print_endpoint_info(args)
-  print(
-    f"[xpush-serve] Backend={args.backend} | Executing: {' '.join(shlex.quote(t) for t in safe_cmd)}",
-    flush=True,
+  logging.info(
+    "Backend=%s | Executing: %s",
+    args.backend,
+    " ".join(shlex.quote(t) for t in safe_cmd),
   )
 
   if args.dry_run:
