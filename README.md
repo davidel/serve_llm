@@ -5,6 +5,8 @@ A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers
 ## Features
 
 - **Unified CLI & Env Config**: Map common flags (`--model`, `--port`, `--max-model-len`, `--api-key`, etc.) across `vllm`, `sglang`, and `llamacpp`.
+- **Pre-Download VRAM Check**: Queries HF metadata / local files and `nvidia-smi` to estimate weight size and abort before downloading if weights exceed available GPU VRAM.
+- **Model Discovery (`--list-models`)**: Lists locally cached HF models (`vllm`/`sglang`) or available GGUF quantizations and local `.gguf` files (`llamacpp`).
 - **GPU Auto-Detection**: Detects available NVIDIA GPUs via `CUDA_VISIBLE_DEVICES` and `nvidia-smi` to set tensor parallelism automatically.
 - **Pass-Through Arguments**: Any unrecognized flags (or `--extra-args`) are forwarded verbatim to the underlying backend server.
 - **Signal-Clean Execution**: Replaces the launcher process via `os.execvp` so `SIGTERM` / `xpush kill` reaches the server directly.
@@ -38,8 +40,12 @@ serve-llm -b sglang -m meta-llama/Llama-3.1-8B-Instruct --max-model-len 8192 --e
 # Launch llama.cpp with a Hugging Face GGUF repo[:quant] or local .gguf file
 serve-llm -b llamacpp -m bartowski/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M
 
-# Preview the resolved backend command without installing or launching
+# Preview the resolved backend command and weight size estimate without launching
 serve-llm --dry-run -b vllm -m Qwen/Qwen2.5-Coder-7B-Instruct
+
+# List locally cached models (vllm/sglang) or available GGUF quantizations (llamacpp)
+serve-llm --list-models -b vllm
+serve-llm --list-models -b llamacpp -m Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
 ```
 
 ### Using with `xpu_shell` (`xpush`)
@@ -64,7 +70,9 @@ Precedence: **CLI flags > Environment variables > Defaults**.
 |---|---|---|---|
 | `-b`, `--backend` | `LLM_BACKEND` | `vllm` | Backend (`vllm`, `sglang`, `llamacpp`) |
 | `--upgrade-backend` | `LLM_UPGRADE_BACKEND` | `false` | Upgrade `vllm`/`sglang` via `pip` before launch |
-| `--dry-run` | — | `false` | Print resolved command and exit |
+| `--list-models` | — | `false` | List available models for the selected backend and exit |
+| `--dry-run` | — | `false` | Check model size, print resolved command, and exit |
+| `--skip-vram-check` | `LLM_SKIP_VRAM_CHECK` | `false` | Skip pre-download weight size vs. GPU VRAM check |
 | `-m`, `--model` | `LLM_MODEL` | `Qwen/Qwen2.5-Coder-7B-Instruct` | HF model ID, local path, or HF GGUF `repo[:quant]` |
 | `--served-model-name` | `LLM_SERVED_NAME` | *None* | Model name exposed in `/v1/models` |
 | `--dtype` | `LLM_DTYPE` | `auto` | Weight/activation dtype (`vllm`/`sglang`) |

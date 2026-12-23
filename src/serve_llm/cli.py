@@ -3,21 +3,55 @@
 Multi-Backend OpenAI-Compatible LLM Server Launcher for xpu_shell (xpush).
 
 Supports vLLM, SGLang, and llama.cpp (llama-server). Auto-detects available
-NVIDIA GPUs, maps common flags across backends, and forwards any extra engine-specific
-CLI arguments directly to the underlying server process.
+NVIDIA GPUs, checks model weight size against GPU VRAM before downloading,
+maps common flags across backends, and forwards any extra engine-specific CLI
+arguments directly to the underlying server process.
 """
 
 import argparse
-import importlib.util
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 
+from serve_llm.agents import AGENTS, ModelInfo, ModelSizeEstimate, ServingAgent, get_agent
 
-def get_gpu_count() -> int:
-  """Detect the number of NVIDIA GPUs available, respecting CUDA_VISIBLE_DEVICES."""
+_MIB = 1024 * 1024
+_GIB = 1024 * 1024 * 1024
+
+
+def get_gpu_vram_bytes() -> list[int]:
+  """Return total VRAM in bytes for each visible NVIDIA GPU via nvidia-smi."""
+  try:
+    output = subprocess.check_output(
+      ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+      stderr=subprocess.DEVNULL,
+      text=True,
+    )
+    all_vram = [int(line.strip()) * _MIB for line in output.strip().splitlines() if line.strip()]
+  except Exception:
+    return []
+
+  cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+  if cuda_visible is not None:
+    stripped = cuda_visible.strip()
+    if stripped.lower() in ("-1", "none", "nodevfiles"):
+      return []
+    if stripped:
+      selected: list[int] = []
+      for token in stripped.split(","):
+        tok = token.strip()
+        if tok.isdigit() and int(tok) < len(all_vram):
+          selected.append(all_vram[int(tok)])
+      if selected:
+        return selected
+  return all_vram
+
+
+def get_gpu_count(gpu_vram: list[int]) -> int:
+  """Detect the number of visible NVIDIA GPUs."""
+  if gpu_vram:
+    return len(gpu_vram)
   cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
   if cuda_visible is not None:
     stripped = cuda_visible.strip()
@@ -25,134 +59,7 @@ def get_gpu_count() -> int:
       devices = [d.strip() for d in stripped.split(",") if d.strip()]
       if devices:
         return len(devices)
-
-  try:
-    output = subprocess.check_output(
-      ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-      stderr=subprocess.DEVNULL,
-      text=True,
-    )
-    lines = [line.strip() for line in output.strip().splitlines() if line.strip()]
-    return max(1, len(lines))
-  except Exception:
-    return 1
-
-
-def ensure_backend(backend: str, upgrade: bool = False) -> None:
-  """Verify or install the requested inference backend."""
-  if backend == "vllm":
-    if shutil.which("vllm") is not None and not upgrade:
-      return
-    cmd = [sys.executable, "-m", "pip", "install", "--progress-bar", "off"]
-    if upgrade:
-      cmd.append("--upgrade")
-    cmd.append("vllm")
-    print("[xpush-serve] Installing/upgrading vLLM...", flush=True)
-    subprocess.check_call(cmd)
-
-  elif backend == "sglang":
-    has_sglang = importlib.util.find_spec("sglang.launch_server") is not None
-    if has_sglang and not upgrade:
-      return
-    cmd = [sys.executable, "-m", "pip", "install", "--progress-bar", "off"]
-    if upgrade:
-      cmd.append("--upgrade")
-    cmd.append("sglang[all]")
-    print("[xpush-serve] Installing/upgrading SGLang...", flush=True)
-    subprocess.check_call(cmd)
-
-  elif backend == "llamacpp":
-    if upgrade:
-      print(
-        "[xpush-serve] Warning: --upgrade-backend is not supported for llamacpp.",
-        file=sys.stderr,
-        flush=True,
-      )
-    if shutil.which("llama-server") is None:
-      raise RuntimeError("llama-server binary not found in PATH. Use a container image with "
-                         "llama.cpp pre-installed (e.g. ghcr.io/ggml-org/llama.cpp:server-cuda) "
-                         "or build llama-server before launching.")
-
-
-_PY_ENGINE_SPECS = {
-  "vllm": {
-    "base": lambda model: ["vllm", "serve", model],
-    "tp_flag": "--tensor-parallel-size",
-    "mem_flag": "--gpu-memory-utilization",
-    "ctx_flag": "--max-model-len",
-  },
-  "sglang": {
-    "base": lambda model: [sys.executable, "-m", "sglang.launch_server", "--model-path", model],
-    "tp_flag": "--tp-size",
-    "mem_flag": "--mem-fraction-static",
-    "ctx_flag": "--context-length",
-  },
-}
-
-
-def build_py_engine_cmd(
-  backend: str,
-  args: argparse.Namespace,
-  extra: list[str],
-) -> list[str]:
-  """Build CLI command for Python-based backends (vLLM, SGLang)."""
-  spec = _PY_ENGINE_SPECS[backend]
-  cmd = spec["base"](args.model)
-  cmd.extend([
-    "--host",
-    args.host,
-    "--port",
-    str(args.port),
-    spec["tp_flag"],
-    str(args.tensor_parallel_size),
-    spec["mem_flag"],
-    str(args.gpu_memory_utilization),
-    "--dtype",
-    args.dtype,
-  ])
-  if args.served_model_name:
-    cmd.extend(["--served-model-name", args.served_model_name])
-  if args.max_model_len is not None:
-    cmd.extend([spec["ctx_flag"], str(args.max_model_len)])
-  if args.trust_remote_code:
-    cmd.append("--trust-remote-code")
-  if args.api_key:
-    cmd.extend(["--api-key", args.api_key])
-  cmd.extend(extra)
-  return cmd
-
-
-def build_llamacpp_cmd(args: argparse.Namespace, extra: list[str]) -> list[str]:
-  """Build CLI command for llama.cpp (llama-server)."""
-  cmd = [
-    "llama-server",
-    "--host",
-    args.host,
-    "--port",
-    str(args.port),
-    "--n-gpu-layers",
-    str(args.n_gpu_layers),
-  ]
-
-  expanded_model = os.path.expanduser(args.model)
-  looks_like_path = (args.model.endswith(".gguf") or args.model.startswith(("/", "./", "../", "~")))
-  if os.path.exists(expanded_model):
-    if os.path.isdir(expanded_model):
-      raise ValueError(f"Expected a .gguf model file for llamacpp, got directory: {expanded_model}")
-    cmd.extend(["--model", expanded_model])
-  elif looks_like_path:
-    raise FileNotFoundError(f"Local GGUF model file not found: {expanded_model}")
-  else:
-    cmd.extend(["--hf-repo", args.model])
-
-  if args.served_model_name:
-    cmd.extend(["--alias", args.served_model_name])
-  if args.max_model_len is not None:
-    cmd.extend(["--ctx-size", str(args.max_model_len)])
-  if args.api_key:
-    cmd.extend(["--api-key", args.api_key])
-  cmd.extend(extra)
-  return cmd
+  return 1
 
 
 def _env_int(parser: argparse.ArgumentParser, name: str, default: int | None) -> int | None:
@@ -175,33 +82,8 @@ def _env_float(parser: argparse.ArgumentParser, name: str, default: float) -> fl
     parser.error(f"Environment variable {name} must be a float, got {raw!r}")
 
 
-def _warn_ignored_flags(args: argparse.Namespace, explicit_tp: bool, explicit_util: bool,
-                        explicit_ngl: bool) -> None:
-  ignored: list[str] = []
-  if args.backend == "llamacpp":
-    if args.dtype != "auto":
-      ignored.append("--dtype")
-    if args.trust_remote_code:
-      ignored.append("--trust-remote-code")
-    if explicit_tp:
-      ignored.append("--tensor-parallel-size")
-    if explicit_util:
-      ignored.append("--gpu-memory-utilization")
-  elif explicit_ngl:
-    ignored.append("--n-gpu-layers")
-
-  if ignored:
-    print(
-      f"[xpush-serve] Warning: {', '.join(ignored)} ignored for backend={args.backend}.",
-      file=sys.stderr,
-      flush=True,
-    )
-
-
-def parse_args() -> tuple[argparse.Namespace, list[str]]:
+def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], ServingAgent]:
   """Parse CLI arguments with environment variable fallbacks."""
-  detected_gpus = get_gpu_count()
-
   parser = argparse.ArgumentParser(
     prog="serve-llm",
     description="Launch an OpenAI-compatible LLM server (vLLM, SGLang, or llama.cpp).",
@@ -223,7 +105,7 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     "-b",
     "--backend",
     default=default_backend,
-    choices=["vllm", "sglang", "llamacpp"],
+    choices=list(AGENTS.keys()),
     help="Inference engine backend to run (env: LLM_BACKEND, default: %(default)s)",
   )
   backend_group.add_argument(
@@ -234,18 +116,30 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
           "(env: LLM_UPGRADE_BACKEND)"),
   )
   backend_group.add_argument(
+    "--list-models",
+    action="store_true",
+    help="List available models for the selected backend and exit",
+  )
+  backend_group.add_argument(
     "--dry-run",
     action="store_true",
-    help="Print the resolved backend command and exit without installing or launching",
+    help="Check model size, print the resolved backend command, and exit without launching",
+  )
+  backend_group.add_argument(
+    "--skip-vram-check",
+    action="store_true",
+    default=os.environ.get("LLM_SKIP_VRAM_CHECK", "").lower() in ("1", "true", "yes"),
+    help="Skip pre-download model weight size vs. GPU VRAM check (env: LLM_SKIP_VRAM_CHECK)",
   )
 
+  default_model = os.environ.get("LLM_MODEL") or "Qwen/Qwen2.5-Coder-7B-Instruct"
   model_group = parser.add_argument_group("Model & Engine Configuration")
   model_group.add_argument(
     "-m",
     "--model",
-    default=os.environ.get("LLM_MODEL") or "Qwen/Qwen2.5-Coder-7B-Instruct",
+    default=None,
     help=("HF model ID, local path, or HF GGUF repo[:quant] for llamacpp "
-          "(env: LLM_MODEL, default: %(default)s)"),
+          f"(env: LLM_MODEL, default: {default_model})"),
   )
   model_group.add_argument(
     "--served-model-name",
@@ -273,8 +167,8 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
   model_group.add_argument(
     "--cache-dir",
     default=os.environ.get("LLM_CACHE_DIR") or None,
-    help=
-    "Override HF_HOME cache directory (env: LLM_CACHE_DIR, default: /workspace/.cache/huggingface if writable)",
+    help=("Override HF_HOME cache directory "
+          "(env: LLM_CACHE_DIR, default: /workspace/.cache/huggingface if writable)"),
   )
 
   hw_group = parser.add_argument_group("Hardware & Memory")
@@ -329,6 +223,10 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
 
   args, unknown_args = parser.parse_known_args()
 
+  args.explicit_model = args.model
+  if args.model is None:
+    args.model = default_model
+
   explicit_tp = args.tensor_parallel_size is not None
   explicit_util = args.gpu_memory_utilization is not None
   explicit_ngl = args.n_gpu_layers is not None
@@ -340,10 +238,17 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
   if not explicit_ngl:
     args.n_gpu_layers = default_ngl
 
-  _warn_ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
+  agent = get_agent(args.backend)
+  ignored = agent.ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
+  if ignored:
+    print(
+      f"[xpush-serve] Warning: {', '.join(ignored)} ignored for backend={args.backend}.",
+      file=sys.stderr,
+      flush=True,
+    )
 
   extra = shlex.split(args.extra_args) + unknown_args
-  return args, extra
+  return args, extra, agent
 
 
 def mask_cmd(cmd: list[str]) -> list[str]:
@@ -375,13 +280,74 @@ def configure_cache_dir(cache_dir: str | None) -> str | None:
   return None
 
 
-def main() -> None:
-  args, extra_args = parse_args()
+def check_vram_fit(
+  agent: ServingAgent,
+  args: argparse.Namespace,
+  gpu_vram: list[int],
+) -> ModelSizeEstimate | None:
+  """Check estimated model weight size against available GPU VRAM."""
+  estimate = agent.estimate_model_size(args.model, args)
+  if estimate is None:
+    return None
 
-  if args.backend in _PY_ENGINE_SPECS:
-    cmd = build_py_engine_cmd(args.backend, args, extra_args)
+  weight_gib = estimate.weight_bytes / _GIB
+  if not gpu_vram:
+    print(
+      f"[xpush-serve] Estimated weights: {weight_gib:.2f} GiB "
+      f"({estimate.source}: {estimate.details})",
+      flush=True,
+    )
+    return estimate
+
+  if agent.name == "llamacpp":
+    available_bytes = sum(gpu_vram)
   else:
-    cmd = build_llamacpp_cmd(args, extra_args)
+    tp = min(args.tensor_parallel_size, len(gpu_vram))
+    available_bytes = sum(gpu_vram[:tp])
+
+  available_gib = available_bytes / _GIB
+  print(
+    f"[xpush-serve] Estimated weights: {weight_gib:.2f} GiB ({estimate.source}: {estimate.details}) "
+    f"| Available GPU VRAM: {available_gib:.2f} GiB",
+    flush=True,
+  )
+
+  # Weights alone must leave headroom for CUDA context and minimal KV cache.
+  if not args.skip_vram_check and estimate.weight_bytes > available_bytes * 0.95:
+    raise RuntimeError(f"Model weights (~{weight_gib:.2f} GiB) exceed available GPU VRAM "
+                       f"({available_gib:.2f} GiB). Aborting before download "
+                       f"(pass --skip-vram-check to override).")
+  return estimate
+
+
+def print_models(agent: ServingAgent, models: list[ModelInfo]) -> None:
+  """Print available models in a readable table."""
+  if not models:
+    print(f"[xpush-serve] No models found for backend={agent.name}.")
+    return
+
+  print(f"[xpush-serve] Available models for backend={agent.name}:")
+  for info in models:
+    size_str = f"{info.size_bytes / _GIB:6.2f} GiB" if info.size_bytes is not None else "    ? GiB"
+    print(f"  {size_str}  {info.name}  ({info.location})")
+
+
+def main() -> None:
+  gpu_vram = get_gpu_vram_bytes()
+  detected_gpus = get_gpu_count(gpu_vram)
+  args, extra_args, agent = parse_args(detected_gpus)
+
+  if args.list_models:
+    print_models(agent, agent.list_models(model=args.explicit_model))
+    return
+
+  cmd = agent.build_command(args, extra_args)
+
+  try:
+    check_vram_fit(agent, args, gpu_vram)
+  except RuntimeError as exc:
+    print(f"[xpush-serve] Error: {exc}", file=sys.stderr, flush=True)
+    sys.exit(1)
 
   resolved_hf_home = configure_cache_dir(args.cache_dir)
   safe_cmd = mask_cmd(cmd)
@@ -395,7 +361,7 @@ def main() -> None:
   if args.dry_run:
     return
 
-  ensure_backend(args.backend, upgrade=args.upgrade_backend)
+  agent.ensure(upgrade=args.upgrade_backend)
   if resolved_hf_home:
     os.makedirs(resolved_hf_home, exist_ok=True)
     os.environ["HF_HOME"] = resolved_hf_home
