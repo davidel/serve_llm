@@ -223,6 +223,20 @@ def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], Servi
     help="Additional quoted string of flags passed to the backend (env: LLM_EXTRA_ARGS)",
   )
 
+  log_group = parser.add_argument_group("Logging")
+  log_group.add_argument(
+    "--log-level",
+    default=(os.environ.get("LLM_LOG_LEVEL") or "INFO").strip().upper(),
+    choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+    help="Logging verbosity level (env: LLM_LOG_LEVEL, default: %(default)s)",
+  )
+  log_group.add_argument(
+    "--log-targets",
+    default=os.environ.get("LLM_LOG_TARGETS") or "STDERR",
+    help=("Comma-separated log destinations: STDERR or file paths "
+          "(env: LLM_LOG_TARGETS, default: %(default)s)"),
+  )
+
   args, unknown_args = parser.parse_known_args()
 
   args.explicit_model = args.model
@@ -241,9 +255,7 @@ def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], Servi
     args.n_gpu_layers = default_ngl
 
   agent = get_agent(args.backend)
-  ignored = agent.ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
-  if ignored:
-    logging.warning("%s ignored for backend=%s.", ", ".join(ignored), args.backend)
+  args.ignored_flags = agent.ignored_flags(args, explicit_tp, explicit_util, explicit_ngl)
 
   extra = shlex.split(args.extra_args) + unknown_args
   return args, extra, agent
@@ -371,10 +383,12 @@ def print_endpoint_info(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-  setup_logging()
   gpu_vram = get_gpu_vram_bytes()
   detected_gpus = get_gpu_count(gpu_vram)
   args, extra_args, agent = parse_args(detected_gpus)
+  setup_logging(level=args.log_level, destinations=args.log_targets)
+  if args.ignored_flags:
+    logging.warning("%s ignored for backend=%s.", ", ".join(args.ignored_flags), args.backend)
 
   if args.list_models:
     print_models(agent, agent.list_models(model=args.explicit_model))
