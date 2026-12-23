@@ -14,6 +14,7 @@ from serve_llm.cli import (
   get_gpu_vram_bytes,
   mask_cmd,
   parse_args,
+  print_endpoint_info,
 )
 
 
@@ -94,6 +95,34 @@ class TestCLI(unittest.TestCase):
     )
     est_ok = check_vram_fit(agent, args, [24 * _GIB])
     self.assertIsNotNone(est_ok)
+
+  def test_print_endpoint_info(self) -> None:
+    args = argparse.Namespace(
+      host="0.0.0.0",
+      port=8000,
+      model="org/model",
+      served_model_name="alias",
+      api_key="tok",
+    )
+    buf = mock.MagicMock()
+    lines: list[str] = []
+    buf.write.side_effect = lambda s: lines.append(s)
+    with mock.patch.dict(
+        os.environ,
+      {
+        "RUNPOD_PUBLIC_IP": "1.2.3.4",
+        "RUNPOD_TCP_PORT_8000": "12345"
+      },
+        clear=False,
+    ):
+      with mock.patch("sys.stdout", buf):
+        print_endpoint_info(args)
+    output = "".join(lines)
+    self.assertIn("http://127.0.0.1:8000/v1", output)
+    self.assertIn("model: alias", output)
+    self.assertIn("auth: bearer token (--api-key)", output)
+    self.assertIn("http://1.2.3.4:12345/v1", output)
+    self.assertIn("ssh -L 8000:127.0.0.1:8000", output)
 
 
 if __name__ == "__main__":

@@ -332,6 +332,39 @@ def print_models(agent: ServingAgent, models: list[ModelInfo]) -> None:
     print(f"  {size_str}  {info.name}  ({info.location})")
 
 
+def print_endpoint_info(args: argparse.Namespace) -> None:
+  """Print OpenAI-compatible endpoint connection details for the server."""
+  model_id = args.served_model_name or args.model
+  auth_mode = "bearer token (--api-key)" if args.api_key else "none"
+  is_wildcard = args.host in ("0.0.0.0", "::", "")
+  connect_host = "127.0.0.1" if is_wildcard else args.host
+  base_url = f"http://{connect_host}:{args.port}/v1"
+
+  print(
+    f"[xpush-serve] OpenAI API: {base_url} (bind: {args.host}:{args.port}) "
+    f"| model: {model_id} | auth: {auth_mode}",
+    flush=True,
+  )
+
+  if is_wildcard:
+    public_ip = os.environ.get("RUNPOD_PUBLIC_IP")
+    mapped_port = os.environ.get(f"RUNPOD_TCP_PORT_{args.port}")
+    pod_id = os.environ.get("RUNPOD_POD_ID")
+    if public_ip and mapped_port:
+      print(f"[xpush-serve] Public URL: http://{public_ip}:{mapped_port}/v1", flush=True)
+    elif pod_id:
+      print(
+        f"[xpush-serve] RunPod HTTP proxy (if --ports {args.port}/http): "
+        f"https://{pod_id}-{args.port}.proxy.runpod.net/v1",
+        flush=True,
+      )
+    print(
+      f"[xpush-serve] SSH tunnel: ssh -L {args.port}:127.0.0.1:{args.port} "
+      "<user>@<vm-host> -p <ssh-port>",
+      flush=True,
+    )
+
+
 def main() -> None:
   gpu_vram = get_gpu_vram_bytes()
   detected_gpus = get_gpu_count(gpu_vram)
@@ -353,6 +386,7 @@ def main() -> None:
   safe_cmd = mask_cmd(cmd)
   if resolved_hf_home:
     print(f"[xpush-serve] HF_HOME={resolved_hf_home}", flush=True)
+  print_endpoint_info(args)
   print(
     f"[xpush-serve] Backend={args.backend} | Executing: {' '.join(shlex.quote(t) for t in safe_cmd)}",
     flush=True,
