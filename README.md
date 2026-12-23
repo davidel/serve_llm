@@ -1,5 +1,10 @@
 # serve-llm
 
+[![CI](https://github.com/davidel/serve_llm/actions/workflows/ci.yml/badge.svg)](https://github.com/davidel/serve_llm/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/badge/pypi-v0.1.0-blue.svg)](https://pypi.org/project/py_serve_llm/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+
 A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers across **vLLM**, **SGLang**, and **llama.cpp** (`llama-server`), designed to pair with [`xpu_shell`](https://github.com/davidel/xpu_shell) (`xpush`).
 
 ## Features
