@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "serve-llm"
+version = "0.1.0"
+description = "Multi-backend OpenAI-compatible LLM server launcher for vLLM, SGLang, and llama.cpp"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+  { name = "Davide Libenzi" },
+]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: POSIX :: Linux",
+]
+dependencies = []
+
+[project.scripts]
+serve-llm = "serve_llm.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

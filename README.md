@@ -1,0 +1,84 @@
+# serve-llm
+
+A lightweight, zero-dependency Python launcher for OpenAI-compatible LLM servers across **vLLM**, **SGLang**, and **llama.cpp** (`llama-server`), designed to pair with [`xpu_shell`](https://github.com/davidel/xpu_shell) (`xpush`).
+
+## Features
+
+- **Unified CLI & Env Config**: Map common flags (`--model`, `--port`, `--max-model-len`, `--api-key`, etc.) across `vllm`, `sglang`, and `llamacpp`.
+- **GPU Auto-Detection**: Detects available NVIDIA GPUs via `CUDA_VISIBLE_DEVICES` and `nvidia-smi` to set tensor parallelism automatically.
+- **Pass-Through Arguments**: Any unrecognized flags (or `--extra-args`) are forwarded verbatim to the underlying backend server.
+- **Signal-Clean Execution**: Replaces the launcher process via `os.execvp` so `SIGTERM` / `xpush kill` reaches the server directly.
+- **`xpush` Friendly**: Automatically defaults `HF_HOME` to `/workspace/.cache/huggingface` when `/workspace` is writable, and works seamlessly with `xpush proxy` (`HF_ENDPOINT`).
+
+## Installation
+
+From PyPI:
+
+```bash
+pip install serve-llm
+```
+
+From source:
+
+```bash
+pip install .
+# Or editable:
+pip install -e .
+```
+
+## Usage
+
+```bash
+# Launch vLLM (default backend)
+serve-llm -m Qwen/Qwen2.5-Coder-7B-Instruct
+
+# Launch SGLang with custom context length and extra engine flags
+serve-llm -b sglang -m meta-llama/Llama-3.1-8B-Instruct --max-model-len 8192 --enable-prefix-caching
+
+# Launch llama.cpp with a Hugging Face GGUF repo[:quant] or local .gguf file
+serve-llm -b llamacpp -m bartowski/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M
+
+# Preview the resolved backend command without installing or launching
+serve-llm --dry-run -b vllm -m Qwen/Qwen2.5-Coder-7B-Instruct
+```
+
+### Using with `xpu_shell` (`xpush`)
+
+```bash
+# Create an instance exposing port 8000 (RunPod) and install serve-llm
+xpush create --ports 22/tcp,8000/http --pip-packages serve-llm
+
+# Optional: keep HF tokens local via xpush auth-injecting proxy
+xpush proxy start
+
+# Launch the server in the background and stream logs
+xpush run -d serve-llm -m Qwen/Qwen2.5-Coder-7B-Instruct --api-key my-secret
+xpush logs -f
+```
+
+## Options & Environment Variables
+
+Precedence: **CLI flags > Environment variables > Defaults**.
+
+| Flag | Env Var | Default | Description |
+|---|---|---|---|
+| `-b`, `--backend` | `LLM_BACKEND` | `vllm` | Backend (`vllm`, `sglang`, `llamacpp`) |
+| `--upgrade-backend` | `LLM_UPGRADE_BACKEND` | `false` | Upgrade `vllm`/`sglang` via `pip` before launch |
+| `--dry-run` | — | `false` | Print resolved command and exit |
+| `-m`, `--model` | `LLM_MODEL` | `Qwen/Qwen2.5-Coder-7B-Instruct` | HF model ID, local path, or HF GGUF `repo[:quant]` |
+| `--served-model-name` | `LLM_SERVED_NAME` | *None* | Model name exposed in `/v1/models` |
+| `--dtype` | `LLM_DTYPE` | `auto` | Weight/activation dtype (`vllm`/`sglang`) |
+| `--max-model-len` | `LLM_MAX_LEN` | *None* | Maximum context length in tokens |
+| `--trust-remote-code` | `LLM_TRUST_REMOTE_CODE` | `false` | Allow custom HF modeling code (`vllm`/`sglang`) |
+| `--cache-dir` | `LLM_CACHE_DIR` | `/workspace/.cache/huggingface` (if writable) | Override `HF_HOME` |
+| `--tp`, `--tensor-parallel-size` | `LLM_TP_SIZE` | Auto-detected | Tensor parallel GPU count (`vllm`/`sglang`) |
+| `--gpu-memory-utilization` | `LLM_GPU_UTIL` | `0.90` | GPU VRAM fraction (`vllm`/`sglang`) |
+| `-ngl`, `--n-gpu-layers` | `LLM_GPU_LAYERS` | `999` | GPU layers to offload (`llamacpp`) |
+| `--host` | `LLM_HOST` | `0.0.0.0` | HTTP bind interface |
+| `-p`, `--port` | `LLM_PORT` | `8000` | HTTP bind port |
+| `--api-key` | `LLM_API_KEY` | *None* | Bearer token for OpenAI API requests |
+| `--extra-args` | `LLM_EXTRA_ARGS` | `""` | Additional quoted flags forwarded to backend |
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
