@@ -9,6 +9,7 @@ from unittest import mock
 from serve_llm.cuda_env import (
   build_unified_cuda_home,
   ensure_cxx_compiler,
+  find_site_nvidia_dirs,
   is_valid_cuda_home,
   resolve_cuda_env,
 )
@@ -172,3 +173,12 @@ class TestCudaEnv(unittest.TestCase):
     ):
       ensure_cxx_compiler(auto_install=True)
     check_call.assert_called_once_with(["dnf", "install", "-y", "gcc", "gcc-c++"], env=None)
+
+  def test_find_site_nvidia_dirs_for_external_venv_python(self) -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+      venv_py = os.path.join(tmpdir, "bin", "python")
+      _make_exec(venv_py)
+      nvidia_dir = os.path.join(tmpdir, "lib", "python3.12", "site-packages", "nvidia")
+      os.makedirs(nvidia_dir, exist_ok=True)
+      found = find_site_nvidia_dirs(python_exe=venv_py)
+      self.assertEqual(found, [nvidia_dir])

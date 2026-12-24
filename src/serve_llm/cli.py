@@ -443,8 +443,8 @@ def main() -> None:
   if args.dry_run:
     return
 
-  agent.ensure(upgrade=args.upgrade_backend)
   try:
+    agent.ensure(upgrade=args.upgrade_backend)
     env_updates = agent.prepare_env(args)
   except RuntimeError as exc:
     logging.error("Error: %s", exc)

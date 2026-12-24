@@ -1,6 +1,7 @@
 """CUDA toolkit and C/C++ compiler environment detection and setup."""
 
 import contextlib
+import glob
 import hashlib
 import logging
 import os
@@ -116,18 +117,23 @@ def is_valid_cuda_home(cuda_dir: str) -> bool:
   return False
 
 
-def find_site_nvidia_dirs() -> list[str]:
-  """Locate pip-installed 'nvidia' package directories in the active Python env."""
+def find_site_nvidia_dirs(python_exe: str | None = None) -> list[str]:
+  """Locate pip-installed 'nvidia' package directories in the target Python env."""
   candidates: list[str] = []
-  with_site: list[str] = []
-  with contextlib.suppress(AttributeError):
-    with_site.extend(site.getsitepackages())
-  with contextlib.suppress(AttributeError):
-    user_site = site.getusersitepackages()
-    if user_site:
-      with_site.append(user_site)
+  if python_exe and os.path.realpath(python_exe) != os.path.realpath(sys.executable):
+    prefix = os.path.dirname(os.path.dirname(os.path.abspath(python_exe)))
+    search_bases = glob.glob(os.path.join(prefix, "lib*", "python*", "site-packages"))
+  else:
+    with_site: list[str] = []
+    with contextlib.suppress(AttributeError):
+      with_site.extend(site.getsitepackages())
+    with contextlib.suppress(AttributeError):
+      user_site = site.getusersitepackages()
+      if user_site:
+        with_site.append(user_site)
+    search_bases = [*with_site, *sys.path]
 
-  for base in [*with_site, *sys.path]:
+  for base in search_bases:
     if not base:
       continue
     nvidia_dir = os.path.join(base, "nvidia")
@@ -218,9 +224,13 @@ def _merge_dir_into(src_dir: str, dst_dir: str) -> None:
     _symlink_entry(os.path.join(src_dir, entry), os.path.join(dst_dir, entry))
 
 
-def build_unified_cuda_home(nvidia_dirs: list[str], cache_root: str | None = None) -> str:
+def build_unified_cuda_home(
+  nvidia_dirs: list[str],
+  cache_root: str | None = None,
+  python_exe: str | None = None,
+) -> str:
   """Build a unified CUDA_HOME symlink tree from pip-installed nvidia/* wheels."""
-  fingerprint_parts = [sys.executable]
+  fingerprint_parts = [python_exe or sys.executable]
   component_dirs: list[str] = []
   for nvidia_dir in nvidia_dirs:
     try:
@@ -273,7 +283,8 @@ def build_unified_cuda_home(nvidia_dirs: list[str], cache_root: str | None = Non
   return target
 
 
-def _prepend_env_path(existing: str | None, prefix: str) -> str:
+def prepend_env_path(existing: str | None, prefix: str) -> str:
+  """Prepend a directory to a PATH-style env var without duplicating it."""
   if not existing:
     return prefix
   parts = [p for p in existing.split(os.pathsep) if p]
@@ -288,17 +299,17 @@ def _build_env_updates(cuda_home: str, base_env: dict[str, str] | None = None) -
   updates = {
     "CUDA_HOME": cuda_home,
     "CUDA_PATH": cuda_home,
-    "PATH": _prepend_env_path(env.get("PATH"), os.path.join(cuda_home, "bin")),
+    "PATH": prepend_env_path(env.get("PATH"), os.path.join(cuda_home, "bin")),
   }
   lib_dir = os.path.join(cuda_home, "lib64")
   if not os.path.isdir(lib_dir):
     lib_dir = os.path.join(cuda_home, "lib")
   if os.path.isdir(lib_dir):
-    updates["LD_LIBRARY_PATH"] = _prepend_env_path(env.get("LD_LIBRARY_PATH"), lib_dir)
+    updates["LD_LIBRARY_PATH"] = prepend_env_path(env.get("LD_LIBRARY_PATH"), lib_dir)
   return updates
 
 
-def resolve_cuda_env(spec: str = "auto") -> CudaEnvResult:
+def resolve_cuda_env(spec: str = "auto", python_exe: str | None = None) -> CudaEnvResult:
   """
   Resolve CUDA_HOME/PATH/LD_LIBRARY_PATH based on --cuda-env spec.
 
@@ -316,7 +327,9 @@ def resolve_cuda_env(spec: str = "auto") -> CudaEnvResult:
   if lower == "off":
     return CudaEnvResult(cuda_home=None, source="off", version=None, env_updates={})
 
-  nvidia_dirs = find_site_nvidia_dirs()
+  nvidia_dirs = (
+    find_site_nvidia_dirs(python_exe=python_exe) if python_exe else find_site_nvidia_dirs()
+  )
   pip_ver = _detect_pip_cuda_version(nvidia_dirs)
   has_pip_cuda = _has_pip_nvcc_and_runtime(nvidia_dirs)
 
@@ -326,7 +339,7 @@ def resolve_cuda_env(spec: str = "auto") -> CudaEnvResult:
         "No complete CUDA toolkit found in site-packages/nvidia "
         "(missing nvidia-cuda-nvcc or nvidia-cuda-runtime)."
       )
-    unified = build_unified_cuda_home(nvidia_dirs)
+    unified = build_unified_cuda_home(nvidia_dirs, python_exe=python_exe)
     return CudaEnvResult(
       cuda_home=unified,
       source="site-packages",
@@ -361,7 +374,7 @@ def resolve_cuda_env(spec: str = "auto") -> CudaEnvResult:
             env_updates=_build_env_updates(sys_dir),
           )
     if has_pip_cuda and _version_matches(pip_ver, mode):
-      unified = build_unified_cuda_home(nvidia_dirs)
+      unified = build_unified_cuda_home(nvidia_dirs, python_exe=python_exe)
       return CudaEnvResult(
         cuda_home=unified,
         source="site-packages-version",
@@ -419,7 +432,7 @@ def resolve_cuda_env(spec: str = "auto") -> CudaEnvResult:
         )
 
   if has_pip_cuda:
-    unified = build_unified_cuda_home(nvidia_dirs)
+    unified = build_unified_cuda_home(nvidia_dirs, python_exe=python_exe)
     return CudaEnvResult(
       cuda_home=unified,
       source="site-packages",
@@ -452,37 +465,52 @@ def _find_conda_compilers() -> tuple[str | None, str | None]:
   return cc, cxx
 
 
-_SYSTEM_CXX_INSTALLERS: tuple[tuple[str, list[list[str]], dict[str, str]], ...] = (
+_SYSTEM_PKG_MANAGERS: tuple[tuple[str, list[list[str]], dict[str, str]], ...] = (
   (
     "apt-get",
     [
       ["apt-get", "update", "-qq"],
-      ["apt-get", "install", "-y", "--no-install-recommends", "gcc", "g++"],
+      ["apt-get", "install", "-y", "--no-install-recommends"],
     ],
     {"DEBIAN_FRONTEND": "noninteractive"},
   ),
-  ("dnf", [["dnf", "install", "-y", "gcc", "gcc-c++"]], {}),
-  ("yum", [["yum", "install", "-y", "gcc", "gcc-c++"]], {}),
+  ("dnf", [["dnf", "install", "-y"]], {}),
+  ("yum", [["yum", "install", "-y"]], {}),
 )
 
 
-def _install_system_cxx_compiler() -> bool:
-  """Install gcc/g++ using the available system package manager when running as root."""
+def install_system_packages(packages_by_mgr: dict[str, list[str]], label: str) -> bool:
+  """Install system packages via the available package manager when running as root."""
   if not (hasattr(os, "geteuid") and os.geteuid() == 0):
     return False
-  for pkg_mgr, commands, extra_env in _SYSTEM_CXX_INSTALLERS:
-    if not shutil.which(pkg_mgr):
+  for pkg_mgr, base_commands, extra_env in _SYSTEM_PKG_MANAGERS:
+    packages = packages_by_mgr.get(pkg_mgr)
+    if not packages or not shutil.which(pkg_mgr):
       continue
-    logging.info("gcc/g++ missing; installing via %s...", pkg_mgr)
+    logging.info("%s missing; installing via %s...", label, pkg_mgr)
+    commands = [list(cmd) for cmd in base_commands]
+    commands[-1].extend(packages)
     env = dict(os.environ, **extra_env) if extra_env else None
     try:
       for cmd in commands:
         subprocess.check_call(cmd, env=env)
       return True
     except subprocess.SubprocessError as exc:
-      logging.warning("Failed to install gcc/g++ via %s: %s", pkg_mgr, exc)
+      logging.warning("Failed to install %s via %s: %s", label, pkg_mgr, exc)
       return False
   return False
+
+
+def _install_system_cxx_compiler() -> bool:
+  """Install gcc/g++ using the available system package manager when running as root."""
+  return install_system_packages(
+    {
+      "apt-get": ["gcc", "g++"],
+      "dnf": ["gcc", "gcc-c++"],
+      "yum": ["gcc", "gcc-c++"],
+    },
+    "gcc/g++",
+  )
 
 
 def ensure_cxx_compiler(auto_install: bool = True) -> dict[str, str]:

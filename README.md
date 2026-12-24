@@ -5,7 +5,7 @@
 </p>
 
 [![CI](https://github.com/davidel/serve_llm/actions/workflows/ci.yml/badge.svg)](https://github.com/davidel/serve_llm/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/badge/pypi-v0.1.2-blue.svg)](https://pypi.org/project/py_serve_llm/)
+[![PyPI version](https://img.shields.io/badge/pypi-v0.1.3-blue.svg)](https://pypi.org/project/py_serve_llm/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 

@@ -15,7 +15,14 @@ import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from serve_llm.cuda_env import ensure_cxx_compiler, resolve_cuda_env
+from serve_llm.cuda_env import ensure_cxx_compiler, prepend_env_path, resolve_cuda_env
+from serve_llm.py_env import (
+  ensure_managed_venv,
+  is_isolated_python_env,
+  managed_venv_dir,
+  venv_bin_dir,
+  venv_python,
+)
 
 
 @dataclass(frozen=True)
@@ -338,18 +345,44 @@ class PyEngineAgent(ServingAgent):
   mem_flag: str
   ctx_flag: str
 
+  def __init__(self) -> None:
+    self._active_venv_dir: str | None = None
+
   @abstractmethod
   def _base_cmd(self, model: str) -> list[str]:
     """Return the base command tokens for this engine."""
 
   @abstractmethod
   def _is_installed(self) -> bool:
-    """Return True if the engine is already available."""
+    """Return True if the engine is already available in the active Python env."""
+
+  def _is_installed_in_venv(self, venv_dir: str) -> bool:
+    """Return True if the engine is already available in the given managed venv."""
+    return False
+
+  def _target_venv_dir(self, upgrade: bool = False) -> str | None:
+    """Return the managed venv path to use, or None when using the active env."""
+    if is_isolated_python_env():
+      return None
+    if self._is_installed() and not upgrade:
+      return None
+    return managed_venv_dir()
 
   def ensure(self, upgrade: bool = False) -> None:
-    if self._is_installed() and not upgrade:
-      return
-    cmd = [sys.executable, "-m", "pip", "install", "--progress-bar", "off"]
+    venv_dir = self._target_venv_dir(upgrade=upgrade)
+    self._active_venv_dir = venv_dir
+
+    if venv_dir is None:
+      if self._is_installed() and not upgrade:
+        return
+      target_py = sys.executable
+    else:
+      if self._is_installed_in_venv(venv_dir) and not upgrade:
+        return
+      ensure_managed_venv(venv_dir)
+      target_py = venv_python(venv_dir)
+
+    cmd = [target_py, "-m", "pip", "install", "--progress-bar", "off"]
     if upgrade:
       cmd.append("--upgrade")
     cmd.append(self.pip_package)
@@ -357,8 +390,9 @@ class PyEngineAgent(ServingAgent):
     subprocess.check_call(cmd)
 
   def prepare_env(self, args: argparse.Namespace) -> dict[str, str]:
+    target_py = venv_python(self._active_venv_dir) if self._active_venv_dir else None
     cuda_spec = getattr(args, "cuda_env", "auto")
-    result = resolve_cuda_env(cuda_spec)
+    result = resolve_cuda_env(cuda_spec, python_exe=target_py)
     if result.source == "unavailable" and not shutil.which("nvcc"):
       logging.warning(
         "No valid CUDA toolkit (nvcc + headers + libcudart) found; "
@@ -373,10 +407,17 @@ class PyEngineAgent(ServingAgent):
       )
 
     updates = dict(result.env_updates)
+    if self._active_venv_dir:
+      base_path = updates.get("PATH") or os.environ.get("PATH")
+      updates["PATH"] = prepend_env_path(base_path, venv_bin_dir(self._active_venv_dir))
     updates.update(ensure_cxx_compiler(auto_install=True))
     return updates
 
   def build_command(self, args: argparse.Namespace, extra: list[str]) -> list[str]:
+    if self._active_venv_dir is None:
+      self._active_venv_dir = self._target_venv_dir(
+        upgrade=bool(getattr(args, "upgrade_backend", False))
+      )
     cmd = self._base_cmd(args.model)
     cmd.extend([
       "--host",
@@ -433,6 +474,9 @@ class VLLMAgent(PyEngineAgent):
   def _is_installed(self) -> bool:
     return shutil.which("vllm") is not None
 
+  def _is_installed_in_venv(self, venv_dir: str) -> bool:
+    return shutil.which("vllm", path=venv_bin_dir(venv_dir)) is not None
+
   def _base_cmd(self, model: str) -> list[str]:
     return ["vllm", "serve", model]
 
@@ -449,8 +493,27 @@ class SGLangAgent(PyEngineAgent):
   def _is_installed(self) -> bool:
     return importlib.util.find_spec("sglang.launch_server") is not None
 
+  def _is_installed_in_venv(self, venv_dir: str) -> bool:
+    py = venv_python(venv_dir)
+    if not os.path.isfile(py):
+      return False
+    res = subprocess.run(
+      [
+        py,
+        "-c",
+        (
+          "import importlib.util, sys; "
+          "sys.exit(0 if importlib.util.find_spec('sglang.launch_server') else 1)"
+        ),
+      ],
+      stdout=subprocess.DEVNULL,
+      stderr=subprocess.DEVNULL,
+    )
+    return res.returncode == 0
+
   def _base_cmd(self, model: str) -> list[str]:
-    return [sys.executable, "-m", "sglang.launch_server", "--model-path", model]
+    py = venv_python(self._active_venv_dir) if self._active_venv_dir else sys.executable
+    return [py, "-m", "sglang.launch_server", "--model-path", model]
 
 
 class LlamaCppAgent(ServingAgent):

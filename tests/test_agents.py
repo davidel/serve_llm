@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -205,6 +206,76 @@ class TestServingAgents(unittest.TestCase):
     self.assertEqual(len(models), 1)
     self.assertEqual(models[0].name, "org/repo-GGUF:model-q4_k_m.gguf")
     self.assertEqual(models[0].size_bytes, 4000)
+
+  def test_vllm_ensure_uses_active_env_when_isolated(self) -> None:
+    agent = VLLMAgent()
+    with (
+      mock.patch("serve_llm.agents.is_isolated_python_env", return_value=True),
+      mock.patch.object(agent, "_is_installed", return_value=False),
+      mock.patch("serve_llm.agents.ensure_managed_venv") as ensure_venv,
+      mock.patch("serve_llm.agents.subprocess.check_call") as check_call,
+    ):
+      agent.ensure(upgrade=False)
+    ensure_venv.assert_not_called()
+    check_call.assert_called_once_with(
+      [sys.executable, "-m", "pip", "install", "--progress-bar", "off", "vllm"]
+    )
+
+  def test_vllm_ensure_skips_venv_when_globally_installed(self) -> None:
+    agent = VLLMAgent()
+    with (
+      mock.patch("serve_llm.agents.is_isolated_python_env", return_value=False),
+      mock.patch.object(agent, "_is_installed", return_value=True),
+      mock.patch("serve_llm.agents.ensure_managed_venv") as ensure_venv,
+      mock.patch("serve_llm.agents.subprocess.check_call") as check_call,
+    ):
+      agent.ensure(upgrade=False)
+    ensure_venv.assert_not_called()
+    check_call.assert_not_called()
+    self.assertIsNone(agent._active_venv_dir)
+
+  def test_vllm_ensure_and_prepare_env_use_managed_venv_on_system_python(self) -> None:
+    agent = VLLMAgent()
+    with tempfile.TemporaryDirectory() as tmpdir:
+      fake_venv = os.path.join(tmpdir, "venv")
+      with (
+        mock.patch("serve_llm.agents.is_isolated_python_env", return_value=False),
+        mock.patch.object(agent, "_is_installed", return_value=False),
+        mock.patch("serve_llm.agents.managed_venv_dir", return_value=fake_venv),
+        mock.patch.object(agent, "_is_installed_in_venv", return_value=False),
+        mock.patch("serve_llm.agents.ensure_managed_venv", return_value=fake_venv) as ensure_venv,
+        mock.patch("serve_llm.agents.subprocess.check_call") as check_call,
+        mock.patch("serve_llm.agents.resolve_cuda_env") as resolve_cuda,
+        mock.patch("serve_llm.agents.ensure_cxx_compiler", return_value={}),
+      ):
+        resolve_cuda.return_value = mock.MagicMock(
+          source="existing",
+          cuda_home="/usr/local/cuda",
+          version="12.6",
+          env_updates={},
+        )
+        agent.ensure(upgrade=False)
+        updates = agent.prepare_env(argparse.Namespace(cuda_env="auto"))
+
+      ensure_venv.assert_called_once_with(fake_venv)
+      expected_py = os.path.join(fake_venv, "bin", "python")
+      check_call.assert_called_once_with(
+        [expected_py, "-m", "pip", "install", "--progress-bar", "off", "vllm"]
+      )
+      resolve_cuda.assert_called_once_with("auto", python_exe=expected_py)
+      self.assertTrue(updates["PATH"].startswith(os.path.join(fake_venv, "bin")))
+
+  def test_sglang_build_command_targets_managed_venv_on_system_python(self) -> None:
+    agent = SGLangAgent()
+    fake_venv = "/tmp/serve-llm-test-venv"
+    with (
+      mock.patch("serve_llm.agents.is_isolated_python_env", return_value=False),
+      mock.patch.object(agent, "_is_installed", return_value=False),
+      mock.patch("serve_llm.agents.managed_venv_dir", return_value=fake_venv),
+    ):
+      cmd = agent.build_command(_make_args(backend="sglang"), [])
+    self.assertEqual(cmd[0], os.path.join(fake_venv, "bin", "python"))
+    self.assertEqual(cmd[1:4], ["-m", "sglang.launch_server", "--model-path"])
 
 
 if __name__ == "__main__":
