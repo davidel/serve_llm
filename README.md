@@ -1,5 +1,9 @@
 # serve-llm
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/davidel/serve_llm/main/assets/LOGO.png" alt="serve_llm" width="600">
+</p>
+
 [![CI](https://github.com/davidel/serve_llm/actions/workflows/ci.yml/badge.svg)](https://github.com/davidel/serve_llm/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/badge/pypi-v0.1.1-blue.svg)](https://pypi.org/project/py_serve_llm/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
