@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "py_serve_llm"
-version = "0.1.1"
+version = "0.1.2"
 description = "Multi-backend OpenAI-compatible LLM server launcher for vLLM, SGLang, and llama.cpp"
 readme = "README.md"
 license = "MIT"
