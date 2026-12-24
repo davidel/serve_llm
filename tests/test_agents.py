@@ -270,7 +270,6 @@ class TestServingAgents(unittest.TestCase):
     fake_venv = "/tmp/serve-llm-test-venv"
     with (
       mock.patch("serve_llm.agents.is_isolated_python_env", return_value=False),
-      mock.patch.object(agent, "_is_installed", return_value=False),
       mock.patch("serve_llm.agents.managed_venv_dir", return_value=fake_venv),
     ):
       cmd = agent.build_command(_make_args(backend="sglang"), [])

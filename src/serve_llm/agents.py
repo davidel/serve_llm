@@ -491,7 +491,10 @@ class SGLangAgent(PyEngineAgent):
   ctx_flag = "--context-length"
 
   def _is_installed(self) -> bool:
-    return importlib.util.find_spec("sglang.launch_server") is not None
+    try:
+      return importlib.util.find_spec("sglang.launch_server") is not None
+    except ModuleNotFoundError:
+      return False
 
   def _is_installed_in_venv(self, venv_dir: str) -> bool:
     py = venv_python(venv_dir)
@@ -502,8 +505,12 @@ class SGLangAgent(PyEngineAgent):
         py,
         "-c",
         (
-          "import importlib.util, sys; "
-          "sys.exit(0 if importlib.util.find_spec('sglang.launch_server') else 1)"
+          "import importlib.util, sys\n"
+          "try:\n"
+          "  ok = importlib.util.find_spec('sglang.launch_server') is not None\n"
+          "except ModuleNotFoundError:\n"
+          "  ok = False\n"
+          "sys.exit(0 if ok else 1)"
         ),
       ],
       stdout=subprocess.DEVNULL,
