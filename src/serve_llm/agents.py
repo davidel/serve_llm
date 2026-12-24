@@ -15,6 +15,8 @@ import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from serve_llm.cuda_env import ensure_cxx_compiler, resolve_cuda_env
+
 
 @dataclass(frozen=True)
 class ModelSizeEstimate:
@@ -297,6 +299,10 @@ class ServingAgent(ABC):
   def ensure(self, upgrade: bool = False) -> None:
     """Verify or install the backend."""
 
+  def prepare_env(self, args: argparse.Namespace) -> dict[str, str]:
+    """Return environment variable updates required before launching the backend."""
+    return {}
+
   @abstractmethod
   def build_command(self, args: argparse.Namespace, extra: list[str]) -> list[str]:
     """Build the CLI command list to launch the server."""
@@ -349,6 +355,26 @@ class PyEngineAgent(ServingAgent):
     cmd.append(self.pip_package)
     logging.info("Installing/upgrading %s...", self.name)
     subprocess.check_call(cmd)
+
+  def prepare_env(self, args: argparse.Namespace) -> dict[str, str]:
+    cuda_spec = getattr(args, "cuda_env", "auto")
+    result = resolve_cuda_env(cuda_spec)
+    if result.source == "unavailable" and not shutil.which("nvcc"):
+      logging.warning(
+        "No valid CUDA toolkit (nvcc + headers + libcudart) found; "
+        "if JIT compilation fails, install nvidia-cuda-nvcc or pass --cuda-env <PATH>."
+      )
+    elif result.cuda_home and result.env_updates:
+      logging.info(
+        "CUDA_HOME=%s (source=%s%s)",
+        result.cuda_home,
+        result.source,
+        f", version={result.version}" if result.version else "",
+      )
+
+    updates = dict(result.env_updates)
+    updates.update(ensure_cxx_compiler(auto_install=True))
+    return updates
 
   def build_command(self, args: argparse.Namespace, extra: list[str]) -> list[str]:
     cmd = self._base_cmd(args.model)

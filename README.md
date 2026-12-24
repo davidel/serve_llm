@@ -87,6 +87,7 @@ Precedence: **CLI flags > Environment variables > Defaults**.
 | `--tp`, `--tensor-parallel-size` | `LLM_TP_SIZE` | Auto-detected | Tensor parallel GPU count (`vllm`/`sglang`) |
 | `--gpu-memory-utilization` | `LLM_GPU_UTIL` | `0.90` | GPU VRAM fraction (`vllm`/`sglang`) |
 | `-ngl`, `--n-gpu-layers` | `LLM_GPU_LAYERS` | `999` | GPU layers to offload (`llamacpp`) |
+| `--cuda-env` | `LLM_CUDA_ENV` | `auto` | CUDA toolkit resolution (`auto`, `pip`, `off`, version like `12.4`, or path) |
 | `--host` | `LLM_HOST` | `0.0.0.0` | HTTP bind interface |
 | `-p`, `--port` | `LLM_PORT` | `8000` | HTTP bind port |
 | `--api-key` | `LLM_API_KEY` | *None* | Bearer token for OpenAI API requests |

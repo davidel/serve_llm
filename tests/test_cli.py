@@ -52,6 +52,7 @@ class TestCLI(unittest.TestCase):
     self.assertEqual(args.tensor_parallel_size, 1)
     self.assertEqual(args.log_level, "INFO")
     self.assertEqual(args.log_targets, "STDERR")
+    self.assertEqual(args.cuda_env, "auto")
     self.assertTrue(args.list_models)
     self.assertEqual(extra, ["--max", "123"])
     self.assertIsInstance(agent, VLLMAgent)

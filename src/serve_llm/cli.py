@@ -199,6 +199,13 @@ def parse_args(detected_gpus: int) -> tuple[argparse.Namespace, list[str], Servi
     help=("Number of layers to offload to GPU in llamacpp "
           f"(env: LLM_GPU_LAYERS, default: {default_ngl})"),
   )
+  hw_group.add_argument(
+    "--cuda-env",
+    default=os.environ.get("LLM_CUDA_ENV") or "auto",
+    help=("CUDA toolkit resolution mode for vllm/sglang: auto, pip, off, "
+          "a CUDA version (e.g. 12.4), or a toolkit path "
+          "(env: LLM_CUDA_ENV, default: %(default)s)"),
+  )
 
   net_group = parser.add_argument_group("Network & Authentication")
   net_group.add_argument(
@@ -437,6 +444,13 @@ def main() -> None:
     return
 
   agent.ensure(upgrade=args.upgrade_backend)
+  try:
+    env_updates = agent.prepare_env(args)
+  except RuntimeError as exc:
+    logging.error("Error: %s", exc)
+    sys.exit(1)
+  if env_updates:
+    os.environ.update(env_updates)
   if resolved_hf_home:
     os.makedirs(resolved_hf_home, exist_ok=True)
     os.environ["HF_HOME"] = resolved_hf_home
